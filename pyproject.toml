@@ -1,0 +1,26 @@
+[project]
+name = "behavior-tree-example"
+version = "0.1.0"
+description = "Behavior Tree 학습을 위한 예제 프로젝트 (py-trees 기반)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "py-trees>=2.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14.14",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
