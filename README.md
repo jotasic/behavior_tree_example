@@ -14,7 +14,8 @@ behavior_tree_example/
 │   ├── 01_basic_tree.py           # 기본 트리 구성
 │   ├── 02_blackboard_usage.py     # Blackboard 활용
 │   ├── 03_robot_behavior.py       # 로봇 청소기 AI
-│   └── 04_game_ai.py              # 게임 NPC AI
+│   ├── 04_game_ai.py              # 게임 NPC AI
+│   └── 05_practical_example.py    # 실전 예제 (동적 트리)
 ├── pyproject.toml                  # 프로젝트 설정
 └── README.md
 ```
@@ -50,6 +51,12 @@ uv run python examples/03_robot_behavior.py
 
 # 게임 NPC AI
 uv run python examples/04_game_ai.py
+
+# 실전 예제 (작업 스케줄러)
+uv run python examples/05_practical_example.py
+
+# 인터랙티브 모드 (사용자 입력으로 제어)
+uv run python examples/05_practical_example.py -i
 ```
 
 ## 학습 문서
@@ -67,6 +74,7 @@ uv run python examples/04_game_ai.py
    - 하이브리드 접근법
 
 3. **[py-trees 사용법](docs/03_py_trees_사용법.md)**
+   - 커스텀 노드 작성법 (메서드 호출 순서, 템플릿)
    - 기본 API 사용법
    - Blackboard 데이터 공유
    - 시각화 도구

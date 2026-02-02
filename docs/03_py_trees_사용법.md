@@ -67,7 +67,145 @@ class SayHello(py_trees.behaviour.Behaviour):
         self.logger.info(f"{self.name}: terminate ({new_status})")
 ```
 
-### 2.3 내장 행동 노드
+### 2.3 커스텀 노드 상세 가이드
+
+`py_trees.behaviour.Behaviour`는 **모든 노드의 기본 클래스**입니다.
+
+#### 클래스 계층 구조
+
+```
+py_trees.behaviour.Behaviour  ← 베이스 클래스
+    ├── Composite (Sequence, Selector, Parallel)
+    ├── Decorator (Inverter, Retry, Timeout 등)
+    └── 커스텀 Leaf 노드 (Action, Condition)
+```
+
+#### 핵심 메서드와 호출 순서
+
+```
+setup()      →  트리 시작 시 1회 (리소스 초기화)
+    ↓
+initialise() →  노드 실행 시작할 때마다 (상태 리셋)
+    ↓
+update()     →  매 tick (RUNNING이면 반복) ★ 핵심 로직
+    ↓
+terminate()  →  SUCCESS/FAILURE로 끝날 때 (정리)
+```
+
+#### 메서드별 역할
+
+| 메서드 | 호출 시점 | 용도 | 필수 여부 |
+|--------|----------|------|----------|
+| `__init__` | 노드 생성 시 | 파라미터 저장, Blackboard 연결 | **필수** |
+| `setup` | 트리 시작 전 1회 | DB 연결, 파일 열기, 센서 초기화 | 선택 |
+| `initialise` | 노드 실행 시작마다 | 카운터 리셋, 타이머 시작 | 선택 |
+| `update` | 매 tick | **핵심 로직** (반드시 Status 반환) | **필수** |
+| `terminate` | 노드 종료 시 | 리소스 해제, 로깅 | 선택 |
+
+#### 커스텀 노드 템플릿
+
+```python
+import py_trees
+from py_trees.common import Status
+
+class MyCustomNode(py_trees.behaviour.Behaviour):
+    """커스텀 노드 템플릿"""
+
+    def __init__(self, name: str, my_param: int = 10):
+        # 1. 반드시 부모 __init__ 호출 (name만 전달)
+        super().__init__(name)
+
+        # 2. 커스텀 파라미터 저장
+        self.my_param = my_param
+        self.counter = 0  # 내부 상태
+
+    def setup(self, **kwargs):
+        """트리 시작 전 1회 호출 - 무거운 초기화"""
+        # DB 연결, 파일 열기, 센서 초기화 등
+        self.logger.info(f"{self.name}: setup 완료")
+
+    def initialise(self):
+        """노드가 RUNNING으로 진입할 때마다 호출"""
+        # 매번 실행 시작 시 리셋이 필요한 값들
+        self.counter = 0
+
+    def update(self) -> Status:
+        """매 tick마다 호출 - 핵심 로직 (필수)"""
+        self.counter += 1
+
+        if self.counter >= self.my_param:
+            return Status.SUCCESS
+        return Status.RUNNING
+
+    def terminate(self, new_status: Status):
+        """SUCCESS/FAILURE로 종료될 때 호출"""
+        self.logger.info(f"{self.name}: 종료 ({new_status})")
+```
+
+#### 실용적인 예제들
+
+**1. 단순 조건 노드**
+```python
+class IsHealthLow(py_trees.behaviour.Behaviour):
+    def __init__(self, name: str, threshold: int = 30):
+        super().__init__(name)
+        self.threshold = threshold
+
+    def update(self) -> Status:
+        health = get_current_health()  # 외부 함수
+        return Status.SUCCESS if health < self.threshold else Status.FAILURE
+```
+
+**2. 시간이 걸리는 Action 노드**
+```python
+class MoveToPosition(py_trees.behaviour.Behaviour):
+    def __init__(self, name: str, target_x: float, target_y: float):
+        super().__init__(name)
+        self.target_x = target_x
+        self.target_y = target_y
+
+    def initialise(self):
+        self.start_time = time.time()
+
+    def update(self) -> Status:
+        current_x, current_y = get_current_position()
+        distance = calculate_distance(current_x, current_y,
+                                       self.target_x, self.target_y)
+
+        if distance < 0.1:
+            return Status.SUCCESS  # 도착
+
+        move_towards(self.target_x, self.target_y)
+        return Status.RUNNING  # 아직 이동 중
+
+    def terminate(self, new_status: Status):
+        if new_status == Status.SUCCESS:
+            print(f"목적지 도착: ({self.target_x}, {self.target_y})")
+```
+
+**3. Blackboard 사용 노드**
+```python
+from py_trees.common import Access
+
+class ReadSensor(py_trees.behaviour.Behaviour):
+    def __init__(self, name: str, sensor_name: str):
+        super().__init__(name)
+        self.sensor_name = sensor_name
+
+        # Blackboard 연결 (__init__에서 설정)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(
+            key=f"sensors/{sensor_name}",
+            access=Access.WRITE
+        )
+
+    def update(self) -> Status:
+        value = read_sensor(self.sensor_name)
+        self.blackboard.set(f"sensors/{self.sensor_name}", value)
+        return Status.SUCCESS
+```
+
+### 2.4 내장 행동 노드
 
 py-trees는 자주 사용되는 행동들을 미리 제공합니다:
 
@@ -570,6 +708,7 @@ blackboard.register_key(key="/", access=Access.WRITE)  # 전체 접근 권한
 - `02_blackboard_usage.py`: Blackboard를 활용한 데이터 공유
 - `03_robot_behavior.py`: 로봇 행동 시뮬레이션
 - `04_game_ai.py`: 게임 NPC AI 예제
+- `05_practical_example.py`: **실전 예제** - 동적 트리, 외부 이벤트 처리
 
 ## 11. 참고 자료
 
