@@ -359,9 +359,160 @@ class DebugDecorator(py_trees.decorators.Decorator):
 
 ## 5. Blackboard (데이터 공유)
 
-노드 간 데이터를 공유하기 위한 중앙 저장소:
+### 5.1 Blackboard란?
 
-### 5.1 기본 사용법
+**노드 간 데이터를 공유하는 중앙 저장소**입니다. 노드들이 직접 서로 참조하지 않고, Blackboard를 통해 간접적으로 통신합니다.
+
+```
+┌─────────────────────────────────────┐
+│            Blackboard               │
+│  ┌─────────────────────────────┐   │
+│  │ target_position: (10, 20)    │   │
+│  │ enemy_detected: True         │   │
+│  │ health: 75                   │   │
+│  └─────────────────────────────┘   │
+└─────────────────────────────────────┘
+       ↑ WRITE      ↓ READ
+   [SensorNode]  [ActionNode]
+```
+
+**왜 Blackboard를 사용하는가?**
+- 노드 간 **결합도 감소**: 노드가 서로 직접 참조하지 않음
+- **데이터 흐름 명확화**: 누가 데이터를 생산/소비하는지 파악 가능
+- **디버깅 용이**: 중앙에서 모든 데이터 상태 확인 가능
+
+### 5.2 READ/WRITE 권한 시스템
+
+#### 왜 권한이 필요한가?
+
+**권한 없이 사용하면 발생하는 문제:**
+
+```python
+# 나쁜 예: 아무나 수정 가능
+class NodeA:
+    def update(self):
+        blackboard.health = 100  # 체력 설정
+
+class NodeB:
+    def update(self):
+        blackboard.health = 50   # 실수로 덮어씀!
+
+class NodeC:
+    def update(self):
+        blackboard.health = "full"  # 타입도 바꿔버림!
+```
+
+**결과**: 누가 언제 값을 바꿨는지 추적 불가, 버그 발생
+
+#### 권한으로 역할 분리
+
+```python
+from py_trees.common import Access
+
+# 센서 노드: 데이터 생산자 (WRITE)
+class SensorNode(py_trees.behaviour.Behaviour):
+    def __init__(self, name):
+        super().__init__(name)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="health", access=Access.WRITE)  # 쓰기 권한
+
+    def update(self):
+        self.blackboard.health = read_health_sensor()  # OK
+        return Status.SUCCESS
+
+# 행동 노드: 데이터 소비자 (READ)
+class ActionNode(py_trees.behaviour.Behaviour):
+    def __init__(self, name):
+        super().__init__(name)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="health", access=Access.READ)  # 읽기만
+
+    def update(self):
+        if self.blackboard.health < 30:  # OK: 읽기
+            return Status.SUCCESS
+        # self.blackboard.health = 100  # ERROR! 쓰기 권한 없음
+        return Status.FAILURE
+```
+
+#### 권한 종류
+
+| 권한 | 설명 | 용도 |
+|------|------|------|
+| `Access.READ` | 읽기만 가능 | 조건 체크, 의사결정 |
+| `Access.WRITE` | 읽기 + 쓰기 | 센서 데이터 저장, 상태 업데이트 |
+| `Access.EXCLUSIVE_WRITE` | 배타적 쓰기 (다른 노드 쓰기 금지) | 중요 데이터 보호 |
+
+#### READ 권한의 장점
+
+1. **의도 명확화**: "이 노드는 데이터를 읽기만 한다"
+2. **실수 방지**: 실수로 값을 변경하면 에러 발생
+3. **디버깅**: 값이 이상하면 WRITE 권한 가진 노드만 확인
+4. **문서화**: 코드만 봐도 데이터 흐름 파악 가능
+
+```python
+# 코드만 봐도 알 수 있음:
+# - SensorNode가 "distance" 값을 생성 (WRITE)
+# - CheckDistance가 "distance" 값을 읽어서 판단 (READ)
+
+class SensorNode:
+    self.blackboard.register_key(key="distance", access=Access.WRITE)  # 생산자
+
+class CheckDistance:
+    self.blackboard.register_key(key="distance", access=Access.READ)   # 소비자
+```
+
+### 5.3 실제 데이터 흐름 예시
+
+로봇 시스템에서의 데이터 흐름:
+
+```
+[카메라] ──WRITE──> "target_position" ──READ──> [이동 컨트롤러]
+[배터리 센서] ──WRITE──> "battery_level" ──READ──> [충전 판단]
+[이동 컨트롤러] ──WRITE──> "current_position" ──READ──> [경로 계획]
+```
+
+```python
+class CameraNode(py_trees.behaviour.Behaviour):
+    """카메라: target_position 생산자"""
+    def __init__(self, name):
+        super().__init__(name)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="target_position", access=Access.WRITE)
+
+    def update(self):
+        self.blackboard.target_position = detect_target()
+        return Status.SUCCESS
+
+
+class MoveController(py_trees.behaviour.Behaviour):
+    """이동: target_position 소비자, current_position 생산자"""
+    def __init__(self, name):
+        super().__init__(name)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="target_position", access=Access.READ)   # 읽기
+        self.blackboard.register_key(key="current_position", access=Access.WRITE)  # 쓰기
+
+    def update(self):
+        target = self.blackboard.target_position  # 읽기
+        # 이동 로직...
+        self.blackboard.current_position = new_pos  # 쓰기
+        return Status.RUNNING
+
+
+class BatteryChecker(py_trees.behaviour.Behaviour):
+    """배터리 체크: 읽기만 필요"""
+    def __init__(self, name):
+        super().__init__(name)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="battery_level", access=Access.READ)
+
+    def update(self):
+        if self.blackboard.battery_level < 20:
+            return Status.SUCCESS  # 충전 필요
+        return Status.FAILURE
+```
+
+### 5.4 기본 사용법
 
 ```python
 import py_trees
@@ -386,7 +537,7 @@ blackboard.target = {"x": 10, "y": 20}
 print(blackboard.target)  # {'x': 10, 'y': 20}
 ```
 
-### 5.2 Blackboard 노드
+### 5.5 내장 Blackboard 노드
 
 ```python
 # 값 설정 노드
@@ -414,28 +565,13 @@ compare = py_trees.behaviours.CheckBlackboardVariableValue(
 )
 ```
 
-### 5.3 행동 노드에서 Blackboard 사용
+### 5.6 요약: 생산자/소비자 패턴
 
-```python
-class MoveToTarget(py_trees.behaviour.Behaviour):
-    def __init__(self, name: str):
-        super().__init__(name)
-        self.blackboard = self.attach_blackboard_client(name=name)
-        self.blackboard.register_key(
-            key="target_position",
-            access=py_trees.common.Access.READ
-        )
-        self.blackboard.register_key(
-            key="current_position",
-            access=py_trees.common.Access.WRITE
-        )
-
-    def update(self) -> py_trees.common.Status:
-        target = self.blackboard.target_position
-        # 이동 로직...
-        self.blackboard.current_position = target
-        return py_trees.common.Status.SUCCESS
-```
+| 역할 | 권한 | 예시 노드 |
+|------|------|----------|
+| **생산자** | WRITE | 센서, 카메라, 계산 노드 |
+| **소비자** | READ | 조건 체크, 의사결정, 행동 노드 |
+| **양방향** | WRITE (읽기 포함) | 상태 업데이트 노드 |
 
 ## 6. 우선순위와 동적 선택
 
