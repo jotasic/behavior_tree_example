@@ -437,7 +437,162 @@ class MoveToTarget(py_trees.behaviour.Behaviour):
         return py_trees.common.Status.SUCCESS
 ```
 
-## 6. 트리 실행
+## 6. 우선순위와 동적 선택
+
+### 6.1 기본 Selector = 암묵적 우선순위
+
+Selector의 **자식 순서 자체가 우선순위**입니다. 앞에 있는 자식이 먼저 시도됩니다:
+
+```python
+selector = py_trees.composites.Selector(
+    name="PrioritySelect",
+    memory=False,
+    children=[
+        emergency_handler,   # 1순위: 긴급 상황 (먼저 시도)
+        main_task,           # 2순위: 주요 작업
+        fallback_action,     # 3순위: 최후 수단
+    ]
+)
+```
+
+### 6.2 조건 기반 우선순위
+
+조건 노드를 사용해 상황에 따라 다른 행동을 선택:
+
+```python
+root = py_trees.composites.Selector(
+    name="SmartSelect",
+    memory=False,
+    children=[
+        # 최적 시나리오: 점수 90 이상
+        py_trees.composites.Sequence(name="BestOption", children=[
+            CheckScore("IsScoreHigh", threshold=90),
+            DoOptimalAction(),
+        ]),
+        # 괜찮은 시나리오: 점수 60 이상
+        py_trees.composites.Sequence(name="GoodOption", children=[
+            CheckScore("IsScoreOk", threshold=60),
+            DoGoodAction(),
+        ]),
+        # 기본 행동
+        DoFallbackAction(),
+    ]
+)
+```
+
+### 6.3 유틸리티 기반 선택 (Utility-based Selection)
+
+동적으로 "최적의" 옵션을 선택하려면 커스텀 Selector를 구현합니다:
+
+```python
+from py_trees.common import Status
+
+class UtilitySelector(py_trees.composites.Composite):
+    """유틸리티 점수가 가장 높은 자식을 실행"""
+
+    def __init__(self, name: str, memory: bool = False):
+        super().__init__(name=name, children=[])
+        self.memory = memory
+
+    def tick(self):
+        # 1. 각 자식의 유틸리티 점수 계산
+        scored = []
+        for child in self.children:
+            score = self._get_utility(child)
+            scored.append((score, child))
+
+        # 2. 점수 높은 순 정렬
+        scored.sort(key=lambda x: x[0], reverse=True)
+
+        # 3. 가장 높은 점수의 자식부터 실행
+        for score, child in scored:
+            child.tick_once()
+            if child.status != Status.FAILURE:
+                self.status = child.status
+                return self.status
+
+        self.status = Status.FAILURE
+        return self.status
+
+    def _get_utility(self, child) -> float:
+        """자식의 유틸리티 점수 반환"""
+        if hasattr(child, 'calculate_utility'):
+            return child.calculate_utility()
+        return getattr(child, 'utility_score', 0)
+
+
+# 점수를 가진 행동 노드
+class ScoredBehaviour(py_trees.behaviour.Behaviour):
+    def __init__(self, name: str, base_score: float = 1.0):
+        super().__init__(name)
+        self.base_score = base_score
+
+    def calculate_utility(self) -> float:
+        """현재 상황에서의 점수 (오버라이드해서 사용)"""
+        return self.base_score
+
+
+# 예시: 상황에 따라 점수가 변하는 공격 행동
+class AttackBehaviour(ScoredBehaviour):
+    def calculate_utility(self) -> float:
+        distance = get_enemy_distance()
+        health = get_my_health()
+
+        if distance < 2 and health > 50:
+            return 100  # 근접 + 체력 충분 → 최우선
+        elif distance < 5:
+            return 50
+        return 10
+
+    def update(self) -> Status:
+        # 공격 로직
+        return Status.SUCCESS
+```
+
+### 6.4 Blackboard를 활용한 동적 우선순위
+
+```python
+class DynamicPrioritySelector(py_trees.composites.Selector):
+    """Blackboard의 우선순위 정보를 참조하는 Selector"""
+
+    def __init__(self, name: str):
+        super().__init__(name=name, memory=False)
+        self.blackboard = self.attach_blackboard_client(name=name)
+        self.blackboard.register_key(key="priorities", access=Access.READ)
+
+    def tick(self):
+        # Blackboard에서 우선순위 읽기
+        try:
+            priorities = self.blackboard.priorities  # {"Attack": 100, "Flee": 80}
+        except KeyError:
+            priorities = {}
+
+        # 우선순위에 따라 자식 정렬
+        def get_priority(child):
+            return priorities.get(child.name, 0)
+
+        sorted_children = sorted(self.children, key=get_priority, reverse=True)
+
+        # 정렬된 순서로 실행
+        for child in sorted_children:
+            child.tick_once()
+            if child.status != Status.FAILURE:
+                self.status = child.status
+                return self.status
+
+        self.status = Status.FAILURE
+        return self.status
+```
+
+### 6.5 사용 시나리오 비교
+
+| 방법 | 사용 시점 | 복잡도 |
+|------|----------|--------|
+| **순서 기반** | 우선순위가 고정된 경우 | 낮음 |
+| **조건 기반** | 몇 가지 명확한 조건이 있는 경우 | 중간 |
+| **유틸리티 기반** | 여러 요소를 종합해 최적 선택이 필요한 경우 | 높음 |
+
+## 7. 트리 실행
 
 ### 6.1 단순 실행
 
@@ -510,7 +665,7 @@ except KeyboardInterrupt:
     tree.shutdown()
 ```
 
-## 7. 시각화
+## 8. 시각화
 
 ### 7.1 ASCII 출력
 
@@ -579,7 +734,7 @@ tree.tick()
 print_tree(tree)
 ```
 
-## 8. 고급 기능
+## 9. 고급 기능
 
 ### 8.1 Idiom (관용 패턴)
 
@@ -647,7 +802,7 @@ root.replace_child(old_child, new_child)
 root.insert_child(new_child, index=0)
 ```
 
-## 9. 모범 사례
+## 10. 모범 사례
 
 ### 9.1 노드 설계 원칙
 
@@ -700,7 +855,7 @@ blackboard = py_trees.blackboard.Client()
 blackboard.register_key(key="/", access=Access.WRITE)  # 전체 접근 권한
 ```
 
-## 10. 예제 프로젝트
+## 11. 예제 프로젝트
 
 예제 코드는 `examples/` 디렉토리에서 확인할 수 있습니다:
 
@@ -710,7 +865,7 @@ blackboard.register_key(key="/", access=Access.WRITE)  # 전체 접근 권한
 - `04_game_ai.py`: 게임 NPC AI 예제
 - `05_practical_example.py`: **실전 예제** - 동적 트리, 외부 이벤트 처리
 
-## 11. 참고 자료
+## 12. 참고 자료
 
 - [py-trees 공식 문서](https://py-trees.readthedocs.io/)
 - [py-trees GitHub](https://github.com/splintered-reality/py_trees)
