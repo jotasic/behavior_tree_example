@@ -86,7 +86,64 @@ Selector [?]
 | **Retry** | 실패 시 N번까지 재시도 |
 | **Timeout** | 제한 시간 내에 완료되지 않으면 FAILURE |
 
-### 2.2 노드 상태 (Tick Status)
+### 2.2 Composite vs Decorator: 핵심 차이점
+
+자식 개수의 차이(N개 vs 1개)는 표면적인 차이일 뿐, **핵심적인 차이는 목적과 역할**입니다.
+
+#### 비교표
+
+| 구분 | Composite (복합 노드) | Decorator (데코레이터 노드) |
+|------|----------------------|---------------------------|
+| **목적** | 자식들의 **실행 흐름 제어** | 자식의 **결과/동작 수정** |
+| **자식 수** | 여러 개 (N개) | 1개 |
+| **핵심 역할** | "무엇을 실행할지" 결정 | "어떻게 실행할지" 변경 |
+| **비유** | 관리자 (팀원들에게 일 분배) | 래퍼 (기존 기능에 부가 기능 추가) |
+
+#### Composite - 흐름 제어자
+
+자식들 **사이의 관계와 실행 순서**를 정의합니다:
+
+```
+Sequence: "모든 자식을 순서대로 실행해라"
+Selector: "성공하는 자식을 찾아라"
+Parallel: "모든 자식을 동시에 실행해라"
+```
+
+#### Decorator - 동작 수정자
+
+단일 자식의 **동작 방식을 변형**합니다:
+
+```
+Inverter:  결과 뒤집기 (SUCCESS ↔ FAILURE)
+Repeat:    N번 반복하기
+Timeout:   시간 제한 걸기
+Retry:     실패 시 재시도
+```
+
+#### 실제 트리에서의 역할 이해
+
+```
+Selector [?]                    ← Composite: 여러 옵션 중 선택
+├── Sequence [→]                ← Composite: 순차 실행
+│   ├── Retry(3회)              ← Decorator: 재시도 로직 추가
+│   │   └── 서버 연결            ← Leaf: 실제 작업
+│   └── 데이터 전송
+└── Timeout(5초)                ← Decorator: 시간 제한 추가
+    └── 로컬 저장
+```
+
+**Decorator는 기존 노드를 감싸서 부가 기능을 추가**하는 래퍼(wrapper) 역할입니다.
+Python의 함수 데코레이터와 개념이 유사합니다:
+
+```python
+# Python decorator와 BT Decorator의 유사성
+@retry(3)      # ← BT의 Retry Decorator와 동일한 개념
+@timeout(5)    # ← BT의 Timeout Decorator와 동일한 개념
+def connect_to_server():
+    ...
+```
+
+### 2.3 노드 상태 (Tick Status)
 
 모든 노드는 실행(tick) 시 다음 세 가지 상태 중 하나를 반환합니다:
 
